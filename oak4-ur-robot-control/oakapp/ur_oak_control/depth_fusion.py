@@ -92,16 +92,17 @@ def palm_depth(patch: np.ndarray | None, min_valid: float = 0.15) -> tuple[float
 
 
 def palm_depths(stereo, tof, box, near_mm: float, far_mm: float, fused=None,
-                tof_near: bool = False) -> dict:
+                tof_near: bool = False, judge_by_tof: bool = False) -> dict:
     """{source: (depth_m, valid_frac)} for the palm box, all three sources.
 
     `fused`: a fused depth map from an on-device engine (neural / vpp); None -> fuse() here.
-    `tof_near`: re-fuse that map with ToF by the rule above (ToF up close, blend, device-fused far)."""
+    `tof_near`: re-fuse that map with ToF by the rule above (ToF up close, blend, device-fused far).
+    `judge_by_tof`: heuristic fusion with a stereo that always has a value (NeuralDepth), see fuse()."""
     ps, pt = roi(stereo, box), roi(tof, box)
     if ps is not None and pt is not None and ps.shape != pt.shape:
         pt = cv2.resize(pt, (ps.shape[1], ps.shape[0]), interpolation=cv2.INTER_NEAREST)
     if fused is None:
-        pf = fuse(ps, pt, near_mm, far_mm)[0]
+        pf = fuse(ps, pt, near_mm, far_mm, judge_by_tof=judge_by_tof)[0]
     else:
         pf = roi(fused, box)
         if tof_near:

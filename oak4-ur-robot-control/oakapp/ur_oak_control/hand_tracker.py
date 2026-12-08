@@ -74,7 +74,7 @@ class HandTracker(threading.Thread):
                  fuse_near_m: float = 0.35, fuse_far_m: float = 0.8,
                  fusion_engine: str = "heuristic", neural_fusion_confidence: float = 0.3,
                  fusion_tof_near: bool = True, held=None,
-                 vpp_size=(640, 400)):
+                 vpp_size=(640, 400), control_depth_source: str | None = None):
         super().__init__(daemon=True, name="hand-tracker")
         self.fps = fps
         self.min_confidence = min_confidence
@@ -104,7 +104,15 @@ class HandTracker(threading.Thread):
         self.commands: deque = deque(maxlen=20)  # (kind, arg) from the web view -> control loop
         self.vpp_size = (int(vpp_size[0]), int(vpp_size[1]))
         self.depth_source = depth_source       # switched live from the web view
+        # control_depth_source: the arm always uses this one; depth_source (web view buttons) then
+        # only picks what the depth view shows. None: the arm follows depth_source.
+        if control_depth_source is not None and control_depth_source not in SOURCES:
+            raise ValueError(f"control_depth_source must be one of {SOURCES}, got {control_depth_source!r}")
+        self.control_depth_source = control_depth_source
         self.stereo_engine = stereo_engine
+        # NeuralDepth always outputs a value, also up close where it is wrong (classic stereo goes
+        # empty there): the heuristic fusion then trusts ToF when ToF says it is close
+        self.fuse_judge_by_tof = stereo_engine == "neural"
         self.neural_depth_model = neural_depth_model
         self.stereo_preset = stereo_preset
         self.stereo_size = (int(stereo_size[0]), int(stereo_size[1]))
@@ -338,8 +346,10 @@ class HandTracker(threading.Thread):
                     self.view_history.append((c.getSequenceNum(), color_frame))
                 if self.held is None or self.held.hand_needed:
                     self._process(det_msg)
-                elif self.det is not None:       # object tracked by XMem: hand ignored, skip its work
-                    self.det, self.latest = None, None
+                else:                            # object tracked by XMem: hand not followed, skip its work
+                    if self.det is not None:
+                        self.det, self.latest = None, None
+                    self._palm_history(det_msg)  # ...but keep the palm line in the depth graph going
                 if self.held is not None and new_color:
                     try:
                         det = self.det
@@ -575,9 +585,9 @@ class HandTracker(threading.Thread):
         ax, bx, ay, by = self.view_map
         return ax * x + bx, ay * y + by
 
-    def fresh_depth(self, name: str):
-        """Latest depth map of a sensor, None if missing or stale."""
-        if time.monotonic() - self._depth_stamps.get(name, 0.0) > DEPTH_STALE_S:
+    def fresh_depth(self, name: str, max_age: float = DEPTH_STALE_S):
+        """Latest depth map of a sensor, None if missing or older than max_age (s)."""
+        if time.monotonic() - self._depth_stamps.get(name, 0.0) > max_age:
             return None
         return self.depth_frames.get(name)
 
@@ -598,11 +608,17 @@ class HandTracker(threading.Thread):
                     return frame
         return self.view_frame
 
+    @property
+    def arm_source(self) -> str:
+        """Depth source the arm uses: control_depth_source if set and available, else depth_source."""
+        c = self.control_depth_source
+        return c if c is not None and c in self.available_sources else self.depth_source
+
     def depth_crop(self, box_px, maps):
         """Selected depth source (uint16 mm) over a pixel box (x0, y0, x1, y1) of the colour
         detection frame; None if that source has no map. maps: {source: map}, see depth_snapshot."""
         x0, y0, x1, y1 = box_px
-        src = self.depth_source
+        src = self.arm_source
 
         def crop(name):
             d = maps[name]
@@ -616,7 +632,7 @@ class HandTracker(threading.Thread):
             return crop(src)
         st, tf = crop("stereo"), crop("tof")
         if self.fusion_engine == "heuristic":
-            return fuse(st, tf, self.fuse_near_mm, self.fuse_far_mm)[0]
+            return fuse(st, tf, self.fuse_near_mm, self.fuse_far_mm, judge_by_tof=self.fuse_judge_by_tof)[0]
         fu = crop("fused")
         if fu is None or not self.fusion_tof_near:
             return fu
@@ -627,8 +643,8 @@ class HandTracker(threading.Thread):
         depths = palm_depths(self.fresh_depth("stereo"), self.fresh_depth("tof"), box,
                              self.fuse_near_mm, self.fuse_far_mm,
                              fused=self.fresh_depth("fused") if self.fusion_engine != "heuristic" else None,
-                             tof_near=self.fusion_tof_near)
-        src = self.depth_source
+                             tof_near=self.fusion_tof_near, judge_by_tof=self.fuse_judge_by_tof)
+        src = self.arm_source
         return depths[src][0] if src in self.available_sources else float("nan")
 
     def set_depth_source(self, name: str) -> bool:
@@ -638,6 +654,23 @@ class HandTracker(threading.Thread):
             print(f"[hand_tracker] depth source -> {name}", flush=True)
         self.depth_source = name
         return True
+
+    def _palm_history(self, det_msg) -> None:
+        """Palm depth into the depth-graph history only (not det / latest, which drive following)."""
+        best = max((d for d in det_msg.detections if d.confidence >= self.min_confidence),
+                   key=lambda d: d.confidence, default=None)
+        now = time.monotonic()
+        if best is None:
+            self.history.append((now, None))
+            return
+        rect = best.getBoundingBox()
+        cx, cy, bw, bh = rect.center.x, rect.center.y, rect.size.width, rect.size.height
+        depths = palm_depths(self.fresh_depth("stereo"), self.fresh_depth("tof"),
+                             (cx - bw / 2, cy - bh / 2, cx + bw / 2, cy + bh / 2),
+                             self.fuse_near_mm, self.fuse_far_mm,
+                             fused=self.fresh_depth("fused") if self.fusion_engine != "heuristic" else None,
+                             tof_near=self.fusion_tof_near, judge_by_tof=self.fuse_judge_by_tof)
+        self.history.append((now, {s: depths[s][0] for s in self.available_sources}))
 
     def _process(self, det_msg) -> None:
         best = None
@@ -663,8 +696,8 @@ class HandTracker(threading.Thread):
             depths = palm_depths(self.fresh_depth("stereo"), self.fresh_depth("tof"), box,
                                  self.fuse_near_mm, self.fuse_far_mm,
                                  fused=self.fresh_depth("fused") if self.fusion_engine != "heuristic" else None,
-                                 tof_near=self.fusion_tof_near)
-            src = self.depth_source
+                                 tof_near=self.fusion_tof_near, judge_by_tof=self.fuse_judge_by_tof)
+            src = self.arm_source
             depth_m = depths[src][0] if src in self.available_sources else float("nan")
             self.latest = HandObservation(cx, cy, depth_m, float(best.confidence), now, depths)
             self.history.append((now, {s: depths[s][0] for s in self.available_sources}))

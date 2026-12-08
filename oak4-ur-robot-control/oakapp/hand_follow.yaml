@@ -54,7 +54,7 @@ vpp_size: [640, 400]            # vpp only: rectified stereo size (1280x800 = de
 stereo_engine: classic          # classic (StereoDepth, runs cooler) | neural (NeuralDepth)
 stereo_preset: ROBOTICS         # classic only: DEFAULT / ROBOTICS / ACCURACY / DENSITY / FAST_ACCURACY / FAST_DENSITY / HIGH_DETAIL / FACE
 stereo_size: [640, 400]         # classic only: mono input size, px
-neural_depth_model: NEURAL_DEPTH_LARGE   # neural only: NANO / SMALL / MEDIUM / LARGE / EXTRA_LARGE
+neural_depth_model: NEURAL_DEPTH_NANO    # neural only: NANO / SMALL / MEDIUM / LARGE / EXTRA_LARGE
 tof: auto                       # auto (use it if the device has one) | true | false
 tof_profile: HIGH_RANGE         # LOW_RANGE | MID_RANGE | HIGH_RANGE - MID wraps a wall at ~3 m to a few cm
 tof_min_m: 0.10                 # ToF closer than this is dropped (VD55H1 noise / the desk under the lens)

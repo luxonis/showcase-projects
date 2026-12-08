@@ -1,4 +1,4 @@
-# OAK 4 → UR Robot Arm Control
+# Robot Arm Control with OAK 4 Lite ToF
 
 > [!NOTE]
 > This is a **showcase project** built for a Luxonis demo. The code is **unmaintained** and is shared for reference only.
@@ -8,14 +8,13 @@
 
 **Device:** **OAK4-LITE-TOF** (an OAK4-D R7 also worked), mounted on the end effector of a **UR7e** (PolyScope X) with an **OnRobot RG2** gripper on tool digital output 0. A simulated UR5e/UR7e (URSim in Docker) was used for development.
 
-<!-- TODO: add the YouTube thumbnail once the video is published:
-[![<video title>](https://img.youtube.com/vi/<id>/maxresdefault.jpg)](https://www.youtube.com/watch?v=<id>) -->
+[![No PC required: Luxonis OAK4 Lite controls a robot arm on its own](https://img.youtube.com/vi/7oCpZU6Hwqc/maxresdefault.jpg)](https://www.youtube.com/watch?v=7oCpZU6Hwqc)
 
 | | |
 |---|---|
-| Blog post | TODO: not published yet |
-| Video | TODO: not published yet |
-| Docs | TODO: no docs.luxonis.com page yet |
+| Blog post | [OAK 4 Lite Drives a UR7 Robot Arm, No PC Required](https://discuss.luxonis.com/blog/7107-oak-4-lite-drives-a-ur7-robot-arm-no-pc-required) |
+| Video | [No PC required: Luxonis OAK4 Lite controls a robot arm on its own](https://www.youtube.com/watch?v=7oCpZU6Hwqc) |
+| Docs | TODO: [Robot Arm Control with OAK 4 Lite ToF](https://docs.luxonis.com/overview/industry-examples/robotics/oak4_lite_ur7e_robot_arm) (404 until [docs-content#323](https://github.com/luxonis/docs-content/pull/323) is merged) |
 
 ## Overview
 

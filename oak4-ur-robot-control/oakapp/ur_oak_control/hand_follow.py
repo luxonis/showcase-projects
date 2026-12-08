@@ -156,6 +156,8 @@ def main() -> None:
                           neural_fusion_confidence=float(raw.get("neural_fusion_confidence", 0.3)),
                           fusion_tof_near=bool(raw.get("fusion_tof_near", True)),
                           vpp_size=raw.get("vpp_size", [640, 400]),
+                          control_depth_source=(os.environ.get("CONTROL_DEPTH_SOURCE")
+                                                or raw.get("control_depth_source") or None),
                           held=held)
     tracker.drop = drop                 # shared with the web view (record / run the drop)
     tracker.arm_joints = None

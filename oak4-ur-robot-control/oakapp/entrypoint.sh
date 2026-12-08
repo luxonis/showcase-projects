@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # OAK4 app entrypoint: prepare the robot, start the UR ROS 2 driver, run the motion node.
 set -eo pipefail
+mkdir -p /tmp && chmod 1777 /tmp   # some agent versions start the container without /tmp
 
 # shellcheck disable=SC1091
 source /opt/ros/${ROS_DISTRO:-kilted}/setup.bash

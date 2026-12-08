@@ -65,9 +65,10 @@ object:
   depth_band_m: 0.15              # object within this of the hand depth
   skin_cr: [133, 180]             # YCrCb skin range (excluded from the object)
   skin_cb: [77, 135]
+  skin_tol: 20                    # learned skin = within this of the learned Cr / Cb (default 12: empty palm got selected)
   min_area_rel: 0.10              # object blob vs palm box area
   max_area_rel: 4.0
-  select_frames: 5                # cue steady this many frames -> select with MobileSAM
+  select_frames: 10               # cue steady this many frames -> select with MobileSAM (was 5)
   min_mask_px: 150                # tracked mask smaller than this = lost
   lost_frames: 8                  # lost this many frames in a row -> select again
   max_skin_overlap: 0.35          # reject a MobileSAM mask that is mostly skin (the hand)
@@ -77,8 +78,11 @@ grasp:
   confirm_frames: 3
   # measured 2026-11-26 {x: 0.4166, y: 0.1848, depth_m: 0.136} (object held between the RG2 jaws),
   # then 2 cm deeper into the jaws (depth -0.02) and 1 cm towards the gripper centre line
-  # (image x +0.070 = 0.01 m * fx 0.82 / 0.116 m)
-  grasp_target: {x: 0.487, y: 0.1848, depth_m: 0.116}
+  # (image x +0.070 = 0.01 m * fx 0.82 / 0.116 m), then 3 cm lower on the object: the object
+  # must sit 3 cm higher in the jaws; camera upside down, so world up = raw image y +
+  # (image y +0.212 = 0.03 m * fy 0.82 / 0.116 m), then 1 cm deeper into the jaws
+  # (depth -0.01; x / y rescaled to keep the same offset in metres at the new depth)
+  grasp_target: {x: 0.486, y: 0.387, depth_m: 0.106}
   tol_xy: 0.04                    # normalised image error accepted at the grasp
   tol_z: 0.02                     # m
   close_frames: 4                 # frames inside the tolerance before closing
@@ -118,11 +122,14 @@ gripper:
 
 # Web view (http://<camera-ip>:8090/)
 view_rotation_deg: 180          # camera is mounted upside down
-view_size: [1280, 960]          # px; [w, h] = wider full-FOV view, an int = square (same crop as detection)
+view_size: [960, 720]           # px; [w, h] = wider full-FOV view, an int = square (same crop as detection)
 
 # Depth sources (all aligned to the colour image). The web view buttons switch the source
-# live - the arm follows whichever is selected. DEPTH_SOURCE=... in the env overrides this.
-depth_source: fused             # stereo | tof | fused (falls back if the sensor is missing)
+# live - the arm follows whichever is selected, unless control_depth_source is set: then the
+# arm always uses that one and depth_source / the buttons only pick what the depth view shows.
+# DEPTH_SOURCE=... / CONTROL_DEPTH_SOURCE=... in the env override these.
+depth_source: stereo            # stereo | tof | fused (falls back if the sensor is missing)
+control_depth_source: fused     # arm: fused = ToF up close (< fuse_near_m), stereo far; empty = follow depth_source
 # How "fused" is made (FUSION_ENGINE=... in the env overrides this):
 #   heuristic  per-pixel rule on the app CPU (fuse_near_m / fuse_far_m below)
 #   neural     depthai ToFStereoFusion (beta, RVC4): ToF + NeuralDepth MEDIUM + fusion network.
@@ -134,10 +141,10 @@ neural_fusion_confidence: 0.3   # neural only: 0..1, fused pixels below this are
 fusion_tof_near: true           # neural / vpp: ToF wins below fuse_near_m, blends into the device-fused
                                 # depth up to fuse_far_m (the network alone leans on stereo up close)
 vpp_size: [640, 400]            # vpp only: rectified stereo size (1280x800 = denser, hotter)
-stereo_engine: classic          # classic (StereoDepth, runs cooler) | neural (NeuralDepth)
+stereo_engine: neural           # classic (StereoDepth, runs cooler) | neural (NeuralDepth)
 stereo_preset: ROBOTICS         # classic only: DEFAULT / ROBOTICS / ACCURACY / DENSITY / FAST_ACCURACY / FAST_DENSITY / HIGH_DETAIL / FACE
 stereo_size: [640, 400]         # classic only: mono input size, px
-neural_depth_model: NEURAL_DEPTH_LARGE   # neural only: NANO / SMALL / MEDIUM / LARGE / EXTRA_LARGE
+neural_depth_model: NEURAL_DEPTH_NANO    # neural only: NANO / SMALL / MEDIUM / LARGE / EXTRA_LARGE
 tof: auto                       # auto (use it if the device has one) | true | false
 tof_profile: HIGH_RANGE         # LOW_RANGE | MID_RANGE | HIGH_RANGE - MID wraps a wall at ~3 m to a few cm
 tof_min_m: 0.10                 # ToF closer than this is dropped (VD55H1 noise / the desk under the lens)

@@ -56,8 +56,9 @@ PAGE_BOTH = ("""<!doctype html><html><head><meta charset="utf-8"><title>OAK4 han
 <meta name="viewport" content="width=device-width,initial-scale=1"><style>""" + _STYLE + """
 body{display:flex;flex-direction:column;min-height:100%}
 .views{flex:1;display:flex;gap:12px;padding:12px;align-items:center;justify-content:center;min-height:0}
-.views figure{margin:0;flex:1 1 0;min-width:0;display:flex;flex-direction:column;align-items:center;gap:6px}
-.views img{max-width:100%;max-height:calc(100vh - 120px);border-radius:10px;display:block;background:#000}
+.views figure{margin:0;flex:0 0 auto;display:flex;flex-direction:column;align-items:center;gap:6px}
+.views img{height:min(calc(100vh - 120px),calc((100vw - 40px) / var(--ar-sum,2)));width:auto;
+border-radius:10px;display:block;background:#000}
 figcaption{color:var(--muted);font-size:13px}figcaption a{color:inherit}
 .bar{display:flex;flex-wrap:wrap;gap:10px;align-items:center;justify-content:center;padding:0 12px 14px}
 .seg{display:inline-flex;background:var(--panel);border:1px solid var(--line);border-radius:12px;padding:4px;gap:4px}
@@ -70,12 +71,21 @@ border:0;border-radius:9px;padding:12px 18px;cursor:pointer;display:flex;align-i
 .sys{color:var(--muted);font:600 14px/1 ui-monospace,monospace;font-variant-numeric:tabular-nums;min-width:12ch}
 .sys.warm{color:#f0b429}.sys.hot{color:#ff5d5d}
 kbd{font:12px ui-monospace,monospace;color:var(--muted);border:1px solid var(--line);border-radius:4px;padding:1px 5px}
-@media (max-width:800px){.views{flex-direction:column}.views img{max-height:none}}
+@media (max-width:800px){.views{flex-direction:column}.views img{width:calc(100vw - 24px);height:auto}}
 </style></head><body>
 <div class="views">
 <figure><img src="/rgb.mjpg" alt="RGB camera view"><figcaption>RGB &middot; <a href="/rgb">full window</a></figcaption></figure>
 <figure><img src="/depth.mjpg" alt="Depth view"><figcaption>Depth &middot; <a href="/depth">full window</a></figcaption></figure>
 </div>
+<script>
+// RGB (4:3) and depth (square) share one height: the tallest that fits both side by side
+setInterval(() => {
+  let sum = 0;
+  for (const im of document.querySelectorAll(".views img"))
+    sum += im.naturalHeight ? im.naturalWidth / im.naturalHeight : 1;
+  document.querySelector(".views").style.setProperty("--ar-sum", sum);
+}, 500);
+</script>
 <div class="bar">
 <div class="seg" role="group" aria-label="Depth source">
 <button data-src="stereo" style="--c:var(--stereo)"><i></i>%STEREO_LABEL% <kbd>1</kbd></button>

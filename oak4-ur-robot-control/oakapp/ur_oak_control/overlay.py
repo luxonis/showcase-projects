@@ -9,6 +9,7 @@ from __future__ import annotations
 import glob
 import math
 import time
+from collections import deque
 
 import cv2
 import numpy as np
@@ -301,7 +302,7 @@ def render(frame, tracker, rotation: int = 0) -> np.ndarray:
     if src:
         _text(img, "DEPTH", (x0, y + int(16 * s)), 0.45 * s, MUTED)
         xe = _chip(img, None, source_name(tracker, src), x0 + int(78 * s), y, s, SOURCE_COL[src])
-        z = det["depth"] if fresh else float("nan")
+        z = det["depths"].get(src, (float("nan"), 0.0))[0] if fresh else float("nan")
         _text(img, f"{z:.2f} m" if z == z else ("no depth" if fresh else "--"),
               (xe + int(10 * s), y + int(16 * s)), 0.5 * s, WHITE if z == z else RED)
     return img
@@ -328,6 +329,30 @@ DEFAULT_LABELS = [
 
 
 OBJECT_COL = (40, 225, 255)    # BGR yellow
+OBJECT_HOLD_S = 1.5            # keep showing the last object reading this long (XMem updates lag on a busy CPU)
+DISPLAY_HOLD_S = 1.5           # display only: keep the last depth map / palm reading through hand -> object hand-off
+_SEEN: dict = {"obs": None, "obs_t": 0.0, "det": None}
+
+
+def _object_shown(held):
+    """Latest object observation if it was published within OBJECT_HOLD_S. Ages by publish time,
+    not frame time: the first result after selection is from a frame MobileSAM took ~1.5 s on."""
+    o = held.latest if held is not None else None
+    if o is None:
+        return None
+    if o is not _SEEN["obs"]:
+        _SEEN["obs"], _SEEN["obs_t"] = o, time.monotonic()
+    return o if time.monotonic() - _SEEN["obs_t"] < OBJECT_HOLD_S else None
+
+
+def _palm_shown(tracker):
+    """Palm detection for display: the live one, else the last one for DISPLAY_HOLD_S (bridges
+    the hand -> object hand-off, when the tracker stops processing the hand)."""
+    det = tracker.det
+    if det is not None:
+        _SEEN["det"] = det
+    det = _SEEN["det"]
+    return det if det is not None and time.monotonic() - det["stamp"] < DISPLAY_HOLD_S else None
 CUE_COL = (200, 200, 200)
 TARGET_COL = (255, 90, 230)    # magenta
 
@@ -348,7 +373,7 @@ def _draw_object(img, layer, post, rois, tracker, view, s) -> None:
               0.45 * s, TARGET_COL)
     now = time.monotonic()
     o, mask = ho.latest, ho.mask
-    tracked = o is not None and mask is not None and now - o.stamp < 0.5
+    tracked = o is not None and mask is not None and _object_shown(ho) is o
     cue = ho.cue
     if not tracked and cue is not None:     # selection cue: dashed-ish grey box + include point
         x0, y0, x1, y1 = cue["box"]
@@ -472,9 +497,10 @@ def render_depth(tracker, rotation: int = 0, size: int = 960, min_mm: float = 15
     def small(d):
         return None if d is None else cv2.resize(d, (ws, ws), interpolation=cv2.INTER_NEAREST)
 
-    st_raw, tf_raw = tracker.fresh_depth("stereo"), tracker.fresh_depth("tof")
+    st_raw = tracker.fresh_depth("stereo", DISPLAY_HOLD_S)
+    tf_raw = tracker.fresh_depth("tof", DISPLAY_HOLD_S)
     engine = getattr(tracker, "fusion_engine", "heuristic")
-    fu_raw = tracker.fresh_depth("fused") if engine != "heuristic" else None
+    fu_raw = tracker.fresh_depth("fused", DISPLAY_HOLD_S) if engine != "heuristic" else None
     key = (src, id(st_raw), id(tf_raw), id(fu_raw), size, rotation, min_mm, max_mm)
     if _DEPTH_CACHE.get("key") == key:          # no new depth map since the last frame
         coloured, mix = _DEPTH_CACHE["img"], _DEPTH_CACHE["mix"]
@@ -489,7 +515,8 @@ def render_depth(tracker, rotation: int = 0, size: int = 960, min_mm: float = 15
         elif src == "fused" and engine != "heuristic":
             depth = small(fu_raw)               # fused on the device - no per-pixel source map
         elif src == "fused":
-            depth, srcmap = fuse(st, tf, tracker.fuse_near_mm, tracker.fuse_far_mm)
+            depth, srcmap = fuse(st, tf, tracker.fuse_near_mm, tracker.fuse_far_mm,
+                                 judge_by_tof=getattr(tracker, "fuse_judge_by_tof", False))
             mix = source_mix(srcmap)
         else:
             depth = st if src == "stereo" else tf
@@ -502,9 +529,11 @@ def render_depth(tracker, rotation: int = 0, size: int = 960, min_mm: float = 15
     post = []
     col = SOURCE_COL.get(src, WHITE)
 
-    # palm box + its distance from the selected source
-    det = tracker.det
-    if det is not None and time.monotonic() - det["stamp"] < 0.4:
+    # palm box + its distance from the selected source (held through the hand -> object hand-off)
+    held = getattr(tracker, "held", None)
+    ob = _object_shown(held)
+    det = _palm_shown(tracker)
+    if det is not None and ob is None:
         rcx, rcy, rw, rh, ang = det["rect"]
         a = math.radians(ang)
         ux = np.array([math.cos(a), math.sin(a)])
@@ -523,6 +552,22 @@ def render_depth(tracker, rotation: int = 0, size: int = 960, min_mm: float = 15
         _panel(img, (tx - int(14 * s), ty - int(36 * s)), (tx + tw + int(14 * s), ty + int(12 * s)),
                int(14 * s), PANEL if z == z else RED_DIM)
         post.append(lambda im, txt=txt, tx=tx, ty=ty, sc=sc: _text(im, txt, (tx, ty), sc, WHITE, 2))
+
+    # held object box + its distance (median over the mask, selected source)
+    if ob is not None:
+        pc = [view.pt(ob.x + sx * ob.w / 2, ob.y + sy * ob.h / 2)
+              for sx, sy in ((-1, -1), (1, -1), (1, 1), (-1, 1))]
+        _corner_brackets(img, pc, OBJECT_COL, thick=max(2, int(3 * s)))
+        oz = ob.depth_m
+        otxt = f"object {oz:.2f} m" if oz == oz else "object: NO DEPTH"
+        sc = 0.9 * s
+        tw = _text_w(otxt, sc, 2)
+        cxp = int(sum(p[0] for p in pc) / 4)
+        tx = min(max(cxp - tw // 2, int(20 * s)), w - tw - int(60 * s))
+        ty = min(max(p[1] for p in pc) + int(44 * s), h - int(270 * s))
+        _panel(img, (tx - int(12 * s), ty - int(30 * s)), (tx + tw + int(12 * s), ty + int(10 * s)),
+               int(12 * s), PANEL if oz == oz else RED_DIM)
+        post.append(lambda im, t=otxt, tx=tx, ty=ty, sc=sc: _text(im, t, (tx, ty), sc, OBJECT_COL, 2))
 
     # title (top left)
     title = source_name(tracker, src)
@@ -583,7 +628,7 @@ def render_depth(tracker, rotation: int = 0, size: int = 960, min_mm: float = 15
         last_t = None
         for t, vals in hist:
             z = vals.get(name, float("nan")) if vals else float("nan")
-            if z != z or (last_t is not None and t - last_t > 0.4):
+            if z != z or (last_t is not None and t - last_t > DISPLAY_HOLD_S):
                 if len(seg) > 1:
                     pts.append(seg)
                 seg = []
@@ -600,9 +645,33 @@ def render_depth(tracker, rotation: int = 0, size: int = 960, min_mm: float = 15
         for seg in pts:
             cv2.polylines(img, [np.array(seg, np.int32)], False, c, thick, AA)
 
+    # held object: its distance (selected source, median over the mask) as its own line
+    o = held.latest if held is not None else None
+    if o is not None and o.stamp != _OBJ_HIST["last"]:
+        _OBJ_HIST["last"] = o.stamp
+        _OBJ_HIST["pts"].append((o.stamp, o.depth_m))
+    obj_z = ob.depth_m if ob is not None else None
+    segs, seg, last_t = [], [], None
+    for t, z in list(_OBJ_HIST["pts"]):
+        if now - t > window_s:
+            continue
+        if z != z or (last_t is not None and t - last_t > OBJECT_HOLD_S):
+            if len(seg) > 1:
+                segs.append(seg)
+            seg = []
+        if z == z:
+            seg.append((int(px1 - (now - t) / window_s * (px1 - px0)), ypix(z)))
+        last_t = t
+    if len(seg) > 1:
+        segs.append(seg)
+    for sg in segs:
+        cv2.polylines(img, [np.array(sg, np.int32)], False, OBJECT_COL, max(2, int(4 * s)), AA)
+
     # legend with the current values (dropouts in red)
     lx, ly = gx0 + int(20 * s), gy0 + int(36 * s)
-    cur = det["depths"] if det is not None and now - det["stamp"] < 0.4 else {}
+    cur = det["depths"] if det is not None else {}
+    if hist and hist[-1][1] and (not cur or hist[-1][0] > det["stamp"]) and now - hist[-1][0] < DISPLAY_HOLD_S:   # palm not followed (object tracked)
+        cur = {k: (v, 0.0) for k, v in hist[-1][1].items()}
     for name in tracker.available_sources:
         z = cur.get(name, (float("nan"), 0))[0]
         nm = source_name(tracker, name)
@@ -615,6 +684,12 @@ def render_depth(tracker, rotation: int = 0, size: int = 960, min_mm: float = 15
         xv = lx + int(28 * s) + _text_w(nm, 0.55 * s, 2) + int(10 * s)
         _text(img, val, (xv, ly), 0.55 * s, RED if (cur and z != z) else WHITE, 2 if sel else 1)
         lx = xv + _text_w(val, 0.55 * s, 2) + int(36 * s)
+    if obj_z is not None:
+        cv2.circle(img, (lx + int(7 * s), ly - int(7 * s)), int(7 * s), OBJECT_COL, -1, AA)
+        _text(img, "Object", (lx + int(28 * s), ly), 0.55 * s, WHITE, 2)
+        val = f"{obj_z:.2f} m" if obj_z == obj_z else "NO DEPTH"
+        xv = lx + int(28 * s) + _text_w("Object", 0.55 * s, 2) + int(10 * s)
+        _text(img, val, (xv, ly), 0.55 * s, WHITE if obj_z == obj_z else RED, 2)
 
     for draw in post:
         draw(img)
@@ -700,6 +775,7 @@ def _sys_chip(img, tracker, s: float, top: int | None = None, right: int | None 
 
 DEPTH_WORK = 480     # px: depth view fusion / colouring resolution (upscaled to depth_view_size)
 _DEPTH_CACHE: dict = {}
+_OBJ_HIST: dict = {"last": None, "pts": deque(maxlen=600)}   # (stamp, z_m) of the held object
 _BAR: dict = {}
 
 
