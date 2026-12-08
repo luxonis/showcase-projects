@@ -4,9 +4,9 @@
 > This is a **showcase project** built for a Luxonis demo. The code is **unmaintained** and is shared for reference only.
 > For maintained, minimal examples of OAK features, see [oak-examples](https://github.com/luxonis/oak-examples).
 
-**Used for:** The *OAK 4 → UR robot arm* showcase: the Universal Robots ROS 2 driver runs **on the OAK 4 camera** as an OAK App and controls a UR arm directly, with no separate industrial PC. The camera tracks a person's hand (MediaPipe palm detection + depth) and the arm follows it; with the camera on the end effector it can also segment and grasp an object held in the hand (MobileSAM + Track-Anything, RG2 gripper).
+**Used for:** The *Robot Arm Control with OAK 4 Lite ToF* showcase ("OAK 4 Lite Drives a UR7 Robot Arm, No PC Required"). The Universal Robots ROS 2 driver runs **on the OAK 4 Lite ToF** as an OAK App and controls a UR7e directly, with no separate industrial PC. The camera on the robot's wrist tracks a person's hand (MediaPipe palm detection + fused ToF / stereo depth) and the arm follows it. It segments and tracks the object held in the hand (MobileSAM + Track-Anything on the NPU), grasps it with an OnRobot RG2 gripper, drops it into a box along a recorded joint-space path and goes back to following the hand.
 
-**Device:** **OAK4-LITE-TOF** (an OAK4-D R7 also worked), mounted on the end effector of a **UR7e** (PolyScope X) with an **OnRobot RG2** gripper on tool digital output 0. A simulated UR5e/UR7e (URSim in Docker) was used for development.
+**Device:** **OAK 4 Lite ToF** (an OAK 4 D also worked), mounted on the end effector of a **UR7e** (PolyScope X) with an **OnRobot RG2** gripper on tool digital output 0. A simulated UR5e/UR7e (URSim in Docker) was used for development.
 
 [![No PC required: Luxonis OAK4 Lite controls a robot arm on its own](https://img.youtube.com/vi/7oCpZU6Hwqc/maxresdefault.jpg)](https://www.youtube.com/watch?v=7oCpZU6Hwqc)
 
@@ -20,8 +20,13 @@
 
 Run the [Universal Robots ROS 2 driver](https://docs.universal-robots.com/Universal_Robots_ROS2_Documentation/)
 **on an OAK4 camera** and control a UR arm directly from it — no separate industrial PC.
-The first target is a simulated UR5e (URSim in Docker); the same app drives a real arm by
-switching the config profile.
+The demo runs on a real UR7e with the camera on the wrist (`config/real.env`); URSim in Docker
+(`config/sim.env`) was used for development. The same app drives both by switching the config profile.
+
+The object segmentation and tracking models (MobileSAM + Track-Anything) are vendored from the
+[Track-Anything with ONNX Runtime](https://github.com/luxonis/oak-examples/tree/main/apps/onnxruntime-track-anything)
+app in oak-examples. For running ROS 2 on the camera in general, see
+[Running ROS2 Onboard OAK4-D](https://docs.luxonis.com/overview/industry-examples/robotics/ros2_onboard_oak4).
 
 ```
  LAN
@@ -33,20 +38,21 @@ switching the config profile.
  └────────────────────────────┘                                               └─────────────────────────┘
 ```
 
-### Restart checklist (our setup)
+### Simulation checklist
 
-Everything needed to bring the demo back up. Verified working on 2026-11-06.
+Everything needed to bring the simulation setup up. Verified working on 2026-11-06.
+Replace `<CAMERA_IP>` and `<HOST_IP>` with your own addresses. `config/sim.env` and
+`config/real.env` still hold the IPs of the original lab setup.
 
 | What | Value |
 |---|---|
-| Camera | OAK4-LITE-TOF R1, serial `361589140`, IP **`10.12.222.78`** (check: `oakctl device info -d 10.12.222.78`). Earlier: OAK4-D R7 at `10.12.222.229` — same camera sockets, both work |
-| Host (URSim, Docker, ROS 2 Kilted) | IP **`10.12.222.225`** (check: `hostname -I`, use the `10.12.222.x` one) |
-| Dev VM (runs `oakctl`, this repo) | NATed `192.168.122.x` — no Docker here; URSim runs on the host |
+| Camera | OAK 4 Lite ToF at **`<CAMERA_IP>`** (check: `oakctl device info -d <CAMERA_IP>`). An OAK 4 D works too (same camera sockets) |
+| Host (URSim, Docker, ROS 2 Kilted) | **`<HOST_IP>`**, its LAN IP (check: `hostname -I`) |
 | Robot model | UR5e (URSim e-series); target arm: UR7e with PolyScope X (see [PolyScope X](#polyscope-x-ur7e--ur12e--ur15)) |
 | PolyScope GUI | `http://localhost:6080/vnc.html` on the host |
-| Hand view | **`http://10.12.222.78:8090/`** (only while the app runs with `CONTROL_MODE=hand`) |
+| Hand view | **`http://<CAMERA_IP>:8090/`** (only while the app runs with `CONTROL_MODE=hand`) |
 
-If an IP changed, update `ROBOT_IP` (host) and `CAMERA_IP` in `config/sim.env`, or pass
+Set `ROBOT_IP` (host) and `CAMERA_IP` in `config/sim.env`, or pass
 `ROBOT_IP=...` on the deploy command line.
 
 #### 1. Host: start URSim
@@ -67,7 +73,7 @@ Open `http://localhost:6080/vnc.html` on the host, then:
 ```
 Connect
 Power ON  (bottom-left red button -> ON -> START, until it shows Normal) -> Exit
-Installation -> URCaps -> External Control -> Host IP = 10.12.222.78, Port = 50002
+Installation -> URCaps -> External Control -> Host IP = <CAMERA_IP>, Port = 50002
 Program -> New -> Empty Program
 Program -> URCaps -> External Control
 Save -> external_control.urp
@@ -79,7 +85,7 @@ and check the Host IP is still the camera IP.
 #### 3. Dev VM: deploy to the camera
 
 ```bash
-cd ~/Documents/Git/oak4-ur-robot-control
+cd robot-arm-control   # this folder
 
 # hand following (camera NOT on the arm -> mirror mode)
 ./scripts/deploy.sh sim CONTROL_MODE=hand HEADLESS_MODE=false --detach
@@ -93,22 +99,22 @@ cd ~/Documents/Git/oak4-ur-robot-control
 
 The first build after a change in `oakapp.toml` / `requirements.txt` takes several minutes
 (ROS + DepthAI install on the device); code-only changes rebuild in seconds. Wait until
-`oakctl app list -d 10.12.222.78` shows `running` and the camera listens on 50002:
+`oakctl app list -d <CAMERA_IP>` shows `running` and the camera listens on 50002:
 
 ```bash
-timeout 3 bash -c '</dev/tcp/10.12.222.78/50002' && echo "driver ready"
+timeout 3 bash -c '</dev/tcp/<CAMERA_IP>/50002' && echo "driver ready"
 ```
 
 #### 4. PolyScope: press Play
 
 `Program` with the External Control node → **Play** (bottom right) → *Play from beginning*.
 Only press Play **after** step 3 — otherwise PolyScope shows
-`connection to remote PC at 10.12.222.78:50002 could not be established`.
+`connection to remote PC at <CAMERA_IP>:50002 could not be established`.
 Every redeploy restarts the driver, so press Play again after each deploy.
 
 #### 5. Use it
 
-- **Hand mode:** open `http://10.12.222.78:8090/` on the host, hold an open palm ~60 cm in
+- **Hand mode:** open `http://<CAMERA_IP>:8090/` on the host, hold an open palm ~60 cm in
   front of the camera. Overlay states: `waiting` (no hand yet) → `following` → `holding`
   (hand lost, arm stays) → `returning home` (after 5 s) → `waiting`. The arm moves **only while
   a palm is detected**.
@@ -120,15 +126,15 @@ Every redeploy restarts the driver, so press Play again after each deploy.
 #### 6. Watch / debug
 
 ```bash
-oakctl app list -d 10.12.222.78                       # running / stopped / building
-oakctl app logs 000 -d 10.12.222.78                   # follow logs (Ctrl+C to quit)
-oakctl app logs 000 -d 10.12.222.78 --no-follow | grep -v Overrun | tail -30
+oakctl app list -d <CAMERA_IP>                       # running / stopped / building
+oakctl app logs 000 -d <CAMERA_IP>                   # follow logs (Ctrl+C to quit)
+oakctl app logs 000 -d <CAMERA_IP> --no-follow | grep -v Overrun | tail -30
 ```
 
 Robot state from any LAN machine via the Dashboard Server:
 
 ```bash
-timeout 5 bash -c 'exec 3<>/dev/tcp/10.12.222.225/29999; head -1 <&3; for c in robotmode safetystatus programState; do echo $c >&3; head -1 <&3; done'
+timeout 5 bash -c 'exec 3<>/dev/tcp/<HOST_IP>/29999; head -1 <&3; for c in robotmode safetystatus programState; do echo $c >&3; head -1 <&3; done'
 ```
 
 Expected: `Robotmode: RUNNING`, `Safetystatus: NORMAL`, `PLAYING ...`.
@@ -136,7 +142,7 @@ Expected: `Robotmode: RUNNING`, `Safetystatus: NORMAL`, `PLAYING ...`.
 #### 7. Stop
 
 ```bash
-oakctl app stop 000 -d 10.12.222.78     # camera app (arm stops receiving commands)
+oakctl app stop 000 -d <CAMERA_IP>     # camera app (arm stops receiving commands)
 # host: Ctrl+C in the start_ursim.sh terminal
 ```
 
@@ -145,11 +151,11 @@ oakctl app stop 000 -d 10.12.222.78     # camera app (arm stops receiving comman
 | Symptom | Cause / fix |
 |---|---|
 | `failed to bind host port 0.0.0.0:5900` | Leave `-p 5900:5900` out (step 1), then `docker rm -f ursim` and retry |
-| PolyScope: `connection to remote PC at 10.12.222.78:50002 could not be established` | Camera app not running yet / was stopped. Deploy (step 3), wait for 50002, then Play |
+| PolyScope: `connection to remote PC at <CAMERA_IP>:50002 could not be established` | Camera app not running yet / was stopped. Deploy (step 3), wait for 50002, then Play |
 | Hand mode: arm does not move | No palm detected (overlay says `waiting`/`holding`). Show an open palm facing the camera, ~40–100 cm away, good lighting |
 | Arm stops after a redeploy | Driver restarted → press Play again in PolyScope |
 | `oakctl ...: Login token expired ... not a TTY` | Run any `oakctl` command once in an interactive terminal and log in (e.g. after a camera reboot) |
-| `oakctl app logs/stop` hang, `Failed to wait for RPC response` | Agent stuck (seen after hanging `oakctl app exec`). Avoid `app exec`; reboot the camera with `oakctl device reboot -d 10.12.222.78` from an interactive terminal, then log in again |
+| `oakctl app logs/stop` hang, `Failed to wait for RPC response` | Agent stuck (seen after hanging `oakctl app exec`). Avoid `app exec`; reboot the camera with `oakctl device reboot -d <CAMERA_IP>` from an interactive terminal, then log in again |
 | Many `controller_manager ... Overrun` warnings | Expected: the OAK4 has no real-time kernel. Harmless for these demos |
 | Robot program won't start in headless mode | Use the URCap flow (`HEADLESS_MODE=false` + Play), which is what we verified |
 
@@ -157,16 +163,26 @@ oakctl app stop 000 -d 10.12.222.78     # camera app (arm stops receiving comman
 
 | Path | What it is |
 |---|---|
-| `host/start_ursim.sh` | Starts URSim (UR5e) in Docker on an x86 LAN machine and publishes the robot ports on its LAN IP |
+| `host/start_ursim.sh`, `host/stop_ursim.sh` | Start URSim (UR5e) in Docker on an x86 LAN machine and publish the robot ports on its LAN IP / stop it |
 | `oakapp/` | The OAK App built and run on the camera with `oakctl` |
 | `oakapp/entrypoint.sh` | Robot prep → `ur_control.launch.py` → motion node |
 | `oakapp/ur_oak_control/arm.py` | `URArm` — small API over the driver (`wait_until_ready`, `move_joints`). Import this from perception code. |
 | `oakapp/ur_oak_control/motion_demo.py` | Scripted joint-space motion through `waypoints.yaml` |
 | `oakapp/ur_oak_control/hand_follow.py` | Hand following: DepthAI palm tracking → Cartesian target → IK → streamed joint commands |
-| `oakapp/ur_oak_control/hand_tracker.py` | DepthAI pipeline: palm detection (MediaPipe) + stereo depth on the OAK4 |
+| `oakapp/ur_oak_control/hand_tracker.py` | DepthAI pipeline: palm detection (MediaPipe) + stereo / ToF depth on the OAK4 |
 | `oakapp/ur_oak_control/follow_controller.py` | Control law (mirror / servo), workspace clamp, speed limit, hold / return home |
 | `oakapp/ur_oak_control/kinematics.py` | UR forward / inverse kinematics from DH parameters |
-| `oakapp/hand_follow.yaml` | Hand-follow tuning: home pose, workspace, speeds, gains |
+| `oakapp/ur_oak_control/depth_fusion.py` | Stereo + ToF per-pixel fusion, palm depth per source, depth-view colouring |
+| `oakapp/ur_oak_control/held_object.py` | Finds the object in the hand (selection cue) and tracks it with MobileSAM + Track-Anything |
+| `oakapp/ur_oak_control/grasp.py` | Grasp state machine: approach the calibrated grasp target, close, drop into the box |
+| `oakapp/ur_oak_control/gripper.py` | Gripper backends (`log`, `onrobot`, `tool_io` for the RG2 on tool digital output 0) |
+| `oakapp/ur_oak_control/overlay.py` | Web-view rendering: HUD, detections, object mask, depth view |
+| `oakapp/ur_oak_control/web_view.py` | Web view at `http://<CAMERA_IP>:8090/` (streams, depth-source buttons, HTTP control endpoints) |
+| `oakapp/ur_oak_control/dashboard.py` | Minimal UR Dashboard Server (TCP 29999) client |
+| `oakapp/track_anything/` | MobileSAM + Track-Anything (XMem) on the NPU via ONNX Runtime QNN, vendored from oak-examples; models are downloaded at build time |
+| `oakapp/depthai_models/` | MediaPipe palm detection and hand landmark models (cached on the device at build time) |
+| `oakapp/hand_follow.yaml` | Hand-follow tuning for the simulation: home pose, workspace, speeds, gains |
+| `oakapp/hand_follow_real.yaml` | Hand-follow, object, grasp and drop settings for the real UR7e used in the demo |
 | `oakapp/ur_oak_control/robot_prep.py` | Reachability check; Dashboard Server steps (power on, brake release, load/play) when the controller has one — skipped on PolyScope X |
 | `oakapp/ur_oak_control/activate_controller.py` | Activates `scaled_joint_trajectory_controller` if the driver leaves it inactive |
 | `config/sim.env`, `config/real.env` | Deployment profiles |
@@ -296,7 +312,8 @@ How it works:
    z = optical axis). It applies a deadband, smoothing, a ±20/15/15 cm workspace box and a
    0.15 m/s speed limit, holds position when the hand is lost and returns home after 5 s.
 3. `kinematics.py` solves IK for that pose (orientation kept at home) and the node streams the
-   joints to `scaled_joint_trajectory_controller` at 20 Hz.
+   joints to `scaled_joint_trajectory_controller` at 20 Hz (`rate_hz`; the real-arm profile
+   `hand_follow_real.yaml` used in the demo streams at 50 Hz).
 
 Modes (`FOLLOW_MODE`):
 
@@ -310,7 +327,7 @@ Modes (`FOLLOW_MODE`):
 #### Depth sources: stereo, ToF, fused (demo view)
 
 The tracker measures the palm distance with every depth source the camera has, all aligned
-to the RGB image: **stereo** (classic `StereoDepth` by default, see below), **ToF** (OAK4 LITE TOF) and **fused**
+to the RGB image: **stereo** (classic `StereoDepth` by default, see below), **ToF** (OAK 4 Lite ToF) and **fused**
 (per pixel: ToF up close, stereo far, blended in between, see `depth_fusion.py`).
 The selected one drives the arm.
 
@@ -327,7 +344,11 @@ start source. Demo: select *Stereo*, bring your hand towards the camera. Close i
 stereo shows **NO DEPTH** and the arm stops backing away. Press `3`, and the arm tracks again.
 `POST /source/<name>` switches the source from a script.
 
-`stereo_engine` picks the stereo engine. `classic` (default) is the hardware `StereoDepth` node on
+**Demo setup (real profile, `hand_follow_real.yaml`):** `stereo_engine: neural` (`NEURAL_DEPTH_NANO`),
+`fusion_engine: heuristic` and `control_depth_source: fused`, so the arm is always driven by the
+fused depth (ToF up close, neural stereo far) while the buttons only change what the depth view shows.
+
+`stereo_engine` picks the stereo engine. `classic` (default in `hand_follow.yaml`) is the hardware `StereoDepth` node on
 `stereo_size` mono images (default 640×400), tuned with `stereo_preset` (default `ROBOTICS`).
 It runs cooler than `neural`, the `NeuralDepth` network on the NPU (`neural_depth_model`), which
 gives denser depth but heated the camera to ~80 °C chip / 72 °C skin within 15 minutes in our
@@ -368,16 +389,17 @@ set `camera_rotation_deg`.
 
 #### Real UR7e, camera on the end effector (our lab setup)
 
-Camera `192.168.65.172` (OAK4-LITE-TOF), UR7e `192.168.65.242` (no port 29999 → PolyScope X).
-`config/real.env` selects `CONTROL_MODE=hand`, `GRIPPER=none`, `oakapp/hand_follow_real.yaml` (servo, `grip_mode: "off"`,
-±30 cm, 0.25 m/s, `home_joints_deg: current`, no return-home) and `DRY_RUN=true`.
+Camera `<CAMERA_IP>` (OAK 4 Lite ToF), UR7e `<ROBOT_IP>` (no port 29999 → PolyScope X); the lab values are in `config/real.env`.
+`config/real.env` selects `CONTROL_MODE=hand`, `GRIPPER=tool_io` (RG2 on tool digital output 0),
+`oakapp/hand_follow_real.yaml` (servo, 50 Hz, ±30 cm, 0.25 m/s, `home_joints_deg: current`, no return-home,
+gesture gripping `grip_mode: "off"` - the gripper is driven by the object grasp below) and `DRY_RUN=true`.
 
-1. Pendant: External Control URCapX Host IP = `192.168.65.172`, port 50002. Jog the arm to a
+1. Pendant: External Control URCapX Host IP = `<CAMERA_IP>`, port 50002. Jog the arm to a
    safe start pose with the camera looking into free space. That pose becomes the follow
    home — the app makes **no** initial move.
-2. Stop other apps that use the camera (`oakctl app list -d 192.168.65.172`).
+2. Stop other apps that use the camera (`oakctl app list -d <CAMERA_IP>`).
 3. **Dry run** (never commands the arm): `./scripts/deploy.sh real`, open
-   `http://192.168.65.172:8090/`. Hold a palm to the image right: the logged / overlaid
+   `http://<CAMERA_IP>:8090/`. Hold a palm to the image right: the logged / overlaid
    `base offset` must point from the tool towards your hand. If not, change
    `camera_rotation_deg` (90 / 180 / 270) and redeploy.
 4. **Live:** `./scripts/deploy.sh real DRY_RUN=false`, wait for port 50002, press Play on the
@@ -405,7 +427,7 @@ and `grasp.py`):
 4. **Grasp:** the arm servos the object to the **grasp target** (where an object between the
    RG2 jaws appears in the camera image, and at what depth), first from `pregrasp_m` farther
    back, then straight in; inside `tol_xy` / `tol_z` for `close_frames` frames the gripper
-   closes and the arm holds. `curl -X POST http://192.168.65.172:8090/object/release` opens it;
+   closes and the arm holds. `curl -X POST http://<CAMERA_IP>:8090/object/release` opens it;
    objects are then ignored for `regrip_cooldown_s`. Without a grasp target the arm only keeps
    the object centred at `approach_depth_m` and never closes.
 
@@ -423,7 +445,7 @@ the tracker status, observation and grasp state; `GET /object/mask.jpg` the mask
 1. Press Play on the pendant (tool outputs go through the driver).
 2. Show the object in your hand until it is tracked (yellow outline), then hold it between
    the open jaws where a good grip would be, still for ~1 s.
-3. `curl -X POST http://192.168.65.172:8090/gripper/close` - records the object position just
+3. `curl -X POST http://<CAMERA_IP>:8090/gripper/close` - records the object position just
    before closing (`GET /object` -> `last_mark`).
 4. Grip good? `curl -X POST .../object/target/last` uses it live; copy `x`, `y`, `depth_m` into
    `grasp.grasp_target` to keep it. `curl -X POST .../gripper/open` and repeat a few times.
@@ -438,10 +460,10 @@ app sends no commands:
 ```bash
 ./scripts/deploy.sh real DRY_RUN=true            # driver connected, arm not commanded
 # freedrive the arm to a pose on the way (optional), then:
-curl -X POST http://192.168.65.172:8090/drop/via/add
+curl -X POST http://<CAMERA_IP>:8090/drop/via/add
 # freedrive it to the drop pose above the box, then:
-curl -X POST http://192.168.65.172:8090/drop/record
-curl -s http://192.168.65.172:8090/arm             # -> copy "drop" into drop: in the YAML
+curl -X POST http://<CAMERA_IP>:8090/drop/record
+curl -s http://<CAMERA_IP>:8090/arm             # -> copy "drop" into drop: in the YAML
 ```
 
 The moves are plain joint-space moves: check the path from the grasp area to the box is free
