@@ -14,7 +14,7 @@
 |---|---|
 | Blog post | [OAK 4 Lite Drives a UR7 Robot Arm, No PC Required](https://discuss.luxonis.com/blog/7107-oak-4-lite-drives-a-ur7-robot-arm-no-pc-required) |
 | Video | [No PC required: Luxonis OAK4 Lite controls a robot arm on its own](https://www.youtube.com/watch?v=7oCpZU6Hwqc) |
-| Docs | TODO: [Robot Arm Control with OAK 4 Lite ToF](https://docs.luxonis.com/overview/industry-examples/robotics/oak4_lite_ur7e_robot_arm) (404 until [docs-content#323](https://github.com/luxonis/docs-content/pull/323) is merged) |
+| Docs | [Robot Arm Control with OAK 4 Lite ToF](https://docs.luxonis.com/overview/industry-examples/robotics/oak4_lite_ur7e_robot_arm) |
 
 ## Overview
 
